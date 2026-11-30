@@ -350,7 +350,22 @@ for _name,_result in paired_runs.items():
     np.testing.assert_allclose(_evidence.cost_gbp,.5*_p*_price,atol=1e-12)
     np.testing.assert_allclose(_evidence.cumulative_cost_gbp.iloc[-1],_cost,atol=1e-12)
 
+# The direct CVXPY/plant loop follows the same nominal closed-loop trajectory.
+assert len(simple_actions)==M and len(simple_measurements)==M+1
+assert len(simple_predictions)==M and len(simple_true_temperatures)==M+1
+np.testing.assert_array_equal(simple_intervals.measured_initial_c.iloc[1:].to_numpy(),
+    simple_intervals.next_measurement_c.iloc[:-1].to_numpy())
+np.testing.assert_allclose(simple_actions,mpc_day['intervals'].applied_power_kw,rtol=0,atol=1e-6)
+np.testing.assert_allclose(simple_measurements,mpc_day['boundaries'].measured_temperature_c,rtol=0,atol=1e-6)
+np.testing.assert_allclose(simple_true_temperatures,mpc_day['boundaries'].true_temperature_c,rtol=0,atol=1e-6)
+np.testing.assert_allclose(simple_predictions,mpc_day['intervals'].predicted_next_c,rtol=0,atol=1e-6)
+_simple_loop_evidence={'intervals':M,'measured_boundaries':len(simple_measurements),
+    'max_power_difference_kw':float(np.max(np.abs(np.asarray(simple_actions)-mpc_day['intervals'].applied_power_kw))),
+    'max_measurement_difference_c':float(np.max(np.abs(np.asarray(simple_measurements)-mpc_day['boundaries'].measured_temperature_c))),
+    'checks':'Direct CVXPY solve; individual Parameter updates; first-action application; returned-measurement feedback; same nominal reference trajectory'}
+
 validation_payload={'status':'PASS','solver':SOLVER,'packages':{p:_metadata.version(p) for p in ['cvxpy','clarabel','numpy','pandas','scipy','nbclient','matplotlib']},
+    'simple_loop':_simple_loop_evidence,
     'first_origin_objective_oracle_gbp':float(_oracle.fun),'hand_recurrence_c':[20.,19.6,18.84],
     'metrics':_metric_records,'visible_reviewed_short_case':'PASS: 4 intervals, 4-step horizon',
     'matched_noise_draws_per_short_run':13,'fixed_initial_failed_flag':_fixed_failed['fixed_plan_failed'],
@@ -380,11 +395,21 @@ def static_checks():
     assert 'w81-reference-schematic' in ids
     assert not any('optional-peak' in key or 'aggregation' in key for key in ids)
     assert ids.index('w81-optional-tracking')<ids.index('w81-optional-pv-text')
-    for key in ['w81-guided-two-updates','w81-task-d','w81-optional-tracking-run','w81-optional-pv-run','w81-optional-shrinking-run']:
+    for key in ['w81-guided-two-updates','w81-task-d-simple','w81-task-d','w81-optional-tracking-run','w81-optional-pv-run','w81-optional-shrinking-run']:
         code=next(c.source for c in solution.cells if c.id==key)
         syntax=ast.parse(code)
         assert any(isinstance(n,ast.For) for n in syntax.body),key
         assert not any(isinstance(n,(ast.FunctionDef,ast.Lambda)) for n in ast.walk(syntax)),key
+    simple=ast.parse(next(c.source for c in solution.cells if c.id=='w81-task-d-simple'))
+    assert not any(isinstance(n,(ast.Assert,ast.Raise,ast.Try,ast.If,ast.IfExp)) for n in ast.walk(simple))
+    assert sum(isinstance(n,ast.For) for n in ast.walk(simple))==1
+    parameter_targets={target.value.id for node in ast.walk(simple) if isinstance(node,ast.Assign)
+        for target in node.targets if isinstance(target,ast.Attribute) and target.attr=='value'
+        and isinstance(target.value,ast.Name)}
+    assert parameter_targets=={'initial_temperature','outdoor_parameter','price_parameter','lower_parameter','upper_parameter'}
+    simple_calls=[node.func for node in ast.walk(simple) if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)]
+    assert sum(isinstance(call.value,ast.Name) and call.value.id=='problem' and call.attr=='solve' for call in simple_calls)==1
+    assert sum(isinstance(call.value,ast.Name) and call.value.id=='simple_building' and call.attr=='step' for call in simple_calls)==1
     tasks=[c for c in student.cells if 'task' in c.metadata.get('tags',[])]
     assert [c.metadata.tags[-1] for c in tasks]==list('ABCDEF')
     assert all(('NotImplementedError' if c.cell_type=='code' else 'TODO') in c.source for c in tasks)

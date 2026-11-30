@@ -777,8 +777,129 @@ save_figure(fig,'F81-01')""")
 export_table(guided_trace,'guided_update_trace.csv')
 export_run(trace_session.result('Guided trace'),'guided_trace')""")
 
+    md('task-d-simple-text', r'''
+    ### Task D — version 1: a simple MPC loop
+
+    Follow this supplied version before completing version 2. Reuse the CVXPY
+    `problem` from Task B and update its five Parameters individually at each
+    origin. Keep N=48 throughout the M=48 operating intervals.
+
+    At origin k, the new plan starts from the stored measurement:
+    $\widehat T_{k|k}=T_k^{\mathrm{meas}}$. The outdoor vector contains the current
+    nowcast followed by future forecasts issued at k. Prices and comfort bounds
+    come from the announced schedule. The reference building receives the first
+    heating action and the realised weather and gains for that interval.
+
+    The reference model expects a normalised heat-pump command, so pass
+    `action_kw / P_MAX` to `step()`. Its returned indoor measurement is stored
+    for the next solve. The same building continues evolving throughout the loop.
+
+    `TwoStateReferencePlant` simulates indoor air and building fabric as two
+    temperatures that exchange heat. Outdoor conditions, solar and internal gains,
+    and heat-pump heating drive their evolution. Each `step()` advances both
+    states by 30 minutes using six internal substeps, then returns a noisy indoor
+    measurement. The controller uses that reading; the fabric temperature stays
+    inside the simulator. See [Appendix A](#reference-plant) for the schematic,
+    heat balances, parameter values and noise model, and
+    [the Python implementation](course_utils/reference_building.py) for the code.
+
+    ```text
+    Create the reference building and store its first measurement.
+    for each operating interval k:
+        1. Read the measurement stored at the current boundary.
+        2. Gather the current nowcast, future forecasts and schedules.
+        3. Update each CVXPY Parameter and solve the Task B problem.
+        4. Select the first planned heating action.
+        5. Apply it to the reference building and store the new measurement.
+        6. Repeat from that measurement with the same prediction horizon.
+    ```
+
+    This supplied case provides complete inputs and a solved plan at each step.
+    The arrays record 48 actions and 49 measured temperatures. Underlying true
+    temperatures are logged for the comparison plot; plans use the measurements.
+    ''')
+    code('task-d-simple', r'''
+    from course_utils.reference_building import TwoStateReferencePlant
+
+    simple_building=TwoStateReferencePlant(step_hours=dt,random_state=SEED)
+    simple_measurements=[simple_building.reset(20.,20.)]
+    simple_true_temperatures=[20.]
+    simple_actions=[]
+    simple_predictions=[]
+
+    for k in range(M):
+        # 1. Read the measurement stored at the current boundary.
+        measurement=simple_measurements[-1]
+        origin=reporting_times[k]
+
+        # 2. Gather the nowcast, forecasts and announced schedules.
+        current_outdoor=operation.loc[origin,'outdoor_temperature_c']
+        future_weather=forecasts.loc[
+            (forecasts.issue_time==origin)&forecasts.lead_steps.between(1,N-1)
+        ].sort_values('lead_steps')
+        horizon_times=pd.date_range(origin,periods=N,freq=pd.Timedelta(hours=dt))
+        horizon_schedule=announced.loc[horizon_times]
+
+        # 3. Update every Parameter individually, then solve.
+        initial_temperature.value=measurement
+        outdoor_parameter.value=np.r_[current_outdoor,
+            future_weather.outdoor_temperature_forecast_c.to_numpy()]
+        price_parameter.value=horizon_schedule.import_price_gbp_per_kwh.to_numpy()
+        lower_parameter.value=horizon_schedule.comfort_min_c.to_numpy()
+        upper_parameter.value=horizon_schedule.comfort_max_c.to_numpy()
+        problem.solve(solver=SOLVER,**_solver_options)
+
+        # 4. Select only the first action; retain its next-temperature prediction.
+        action_kw=float(P.value[0])
+        simple_predictions.append(float(T.value[1]))
+
+        # 5. Apply the action to the reference building and store its measurement.
+        realised=operation.loc[origin]
+        response=simple_building.step(
+            action_kw/P_MAX,
+            realised.outdoor_temperature_c,
+            realised.solar_irradiance_w_m2,
+            realised.internal_gains_kw)
+        next_measurement=response['indoor_temperature_measured_c']
+        simple_measurements.append(next_measurement)
+        simple_actions.append(response['heat_pump_electric_kw'])
+        simple_true_temperatures.append(response['indoor_temperature_true_c'])
+        # 6. The next iteration reads the measurement just stored.
+    ''')
+    code('task-d-simple-results', r'''
+    simple_intervals=pd.DataFrame({
+        'interval_start':reporting_times,
+        'applied_power_kw':simple_actions,
+        'measured_initial_c':simple_measurements[:-1],
+        'next_measurement_c':simple_measurements[1:],
+        'predicted_next_c':simple_predictions})
+    display(simple_intervals.head(3).round(3))
+
+    fig,axes=plt.subplots(1,2,figsize=(12.5,3.5))
+    axes[0].plot(state_time,simple_measurements,'k:',label='Stored measurements')
+    axes[0].plot(state_time,simple_true_temperatures,color='tab:blue',label='Reference building')
+    axes[0].plot(state_time[1:],simple_predictions,'.',color='tab:orange',label='One-step predictions')
+    comfort_lines(axes[0],reporting_times,announced.loc[reporting_times].comfort_min_c,
+                  announced.loc[reporting_times].comfort_max_c)
+    axes[0].set_ylabel('Indoor temperature (°C)')
+    axes[0].legend(fontsize=8)
+    axes[1].stairs(simple_actions,state_time,color='tab:blue')
+    axes[1].set_ylabel('Applied electrical heating (kW)')
+    for ax in axes:
+        clock_axis(ax)
+        ax.set_xlabel('Time')
+    fig.suptitle('Task D: simple MPC loop | 48 actions and 49 stored measurements',fontsize=11)
+    fig.tight_layout()
+    if EXPORT_ARTEFACTS:
+        FIGURE_DIR.mkdir(parents=True,exist_ok=True)
+        for extension in ['png','svg']:
+            fig.savefig(FIGURE_DIR/f'simple_mpc_loop.{extension}',dpi=220)
+        export_table(simple_intervals,'simple_mpc_loop_intervals.csv')
+    plt.show()
+    plt.close(fig)
+    ''')
     md('loop-text', r'''
-    ### Task D — implement the MPC loop (slide 24; 22 min)
+    ### Task D — version 2: add checks and backup handling (slide 24; 22 min)
 
     Extend the two-update example to `number_of_updates = M = 48`. TODOs D1–D5
     match steps 1–5; the `for` loop supplies step 6. Use the same workflow:
@@ -1816,6 +1937,8 @@ plt.show();plt.close(battery_figure)""")
 - [EnergyPlus project](https://energyplus.net/): example of a detailed building-energy simulator; not used to generate this tutorial's results.""")
 
     md('reference-appendix',r'''
+    <a id="reference-plant"></a>
+
     ## Appendix A. Full reference model and parameter values
 
     The reference building has two thermal states: indoor air temperature $T_a$

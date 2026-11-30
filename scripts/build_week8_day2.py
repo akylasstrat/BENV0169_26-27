@@ -5,6 +5,7 @@ import nbformat as nbf
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from scripts.week8_day2_stochastic_cells import extension_cells,EXTENSION_TASKS,EXTENSION_FIGURES
+from scripts.week8_day2_simple_cells import example_cells
 STEM='tutorial_8_2_mpc_uncertainty_evaluation'
 TASKS=[('A',6,12),('B',12,12),('C',15,8),('D',20,12),('E',26,10),('F',29,10)]
 SLIDE_MINUTES=[2, 3, 6, 6, 7, 12, 7, 7, 5, 5, 5, 12, 6, 5, 8, 4, 5, 5, 5, 12, 7, 6, 5, 5, 5, 10, 4, 4, 10, 7, 0, 2]
@@ -296,6 +297,7 @@ def export_runs(runs,prefix):
         if EXPORT_ARTEFACTS:(OUTPUT_DIR/prefix).mkdir(parents=True,exist_ok=True)
         for field in ['intervals','boundaries','forecast_records']:export_table(result[field],stem+'_'+field+'.csv')
 ''')
+    cells.extend(example_cells('forecast'))
     code('worked-batch',r'''
     started=time.perf_counter()
     worked_metrics,worked_runs=batch(operation,model,list(CASES),DEVELOPMENT_DATES,SEEDS)

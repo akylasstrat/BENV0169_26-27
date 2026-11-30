@@ -1,6 +1,7 @@
 """Paired guided cells for an introductory scenario-MPC extension."""
 import textwrap
 import nbformat as nbf
+from scripts.week8_day2_simple_cells import example_cells
 
 EXTENSION_TASKS = [('G', 8, 2), ('H', 17, 4)]
 EXTENSION_FIGURES = [('F82-14', 'scenario_plans'), ('F82-15', 'scenario_performance'),
@@ -274,6 +275,7 @@ def extension_cells(solution=False):
     export_table(pd.DataFrame(outdoor_scenarios),'stochastic_initial_weather.csv')
     export_table(pd.DataFrame(sampled_errors),'stochastic_planning_errors.csv')
     """)
+    cells.extend(example_cells('scenario'))
     md('stochastic-loop-text', r"""
     ### Evaluate the policies over independent realisations
 

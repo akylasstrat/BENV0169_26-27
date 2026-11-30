@@ -10,6 +10,21 @@ from jupyter_client.kernelspec import KernelSpecManager
 from build_week8_day2 import ROOT,STEM,make_notebook,FIGURES,SLIDE_MINUTES
 
 CHECKS=r'''
+for _name,_simple in simple_forecast_runs.items():
+    _reference=result_at(_name)['intervals']
+    assert len(_simple)==48
+    np.testing.assert_allclose(_simple.power_kw,_reference.applied_power_kw,atol=1e-6,rtol=0)
+    np.testing.assert_allclose(_simple.next_measurement_c,_reference.true_end_c,atol=1e-6,rtol=0)
+    np.testing.assert_allclose(_simple.predicted_next_c,_simple.next_measurement_c,atol=1e-6,rtol=0)
+    np.testing.assert_array_equal(_simple.measured_initial_c.iloc[1:],_simple.next_measurement_c.iloc[:-1])
+for _label,_simple in simple_scenario_runs.items():
+    _reference=stochastic_intervals.loc[(stochastic_intervals.path==0)&(stochastic_intervals.strategy==_label)]
+    assert len(_simple)==12
+    np.testing.assert_allclose(_simple.power_kw,_reference.power_kw,atol=1e-6,rtol=0)
+    np.testing.assert_allclose(_simple.next_measurement_c,_reference.end_c,atol=1e-6,rtol=0)
+    np.testing.assert_array_equal(_simple.actual_outdoor_c,_reference.actual_outdoor_c)
+    np.testing.assert_allclose(_simple.forecast_current_c,_reference.forecast_current_c,atol=1e-12,rtol=0)
+    np.testing.assert_array_equal(_simple.measured_initial_c.iloc[1:],_simple.next_measurement_c.iloc[:-1])
 import math as _math
 from course_utils import week8_errors as _errors
 from scripts.week8_review_diagnostics import residual_evidence
@@ -167,6 +182,7 @@ for _row in final_bar_summary.itertuples():
         for _suffix,_value in [('mean',_part[_metric].mean()),('min',_part[_metric].min()),('max',_part[_metric].max())]:
             np.testing.assert_allclose(getattr(_row,_metric+'_'+_suffix),_value,rtol=0,atol=1e-12)
 validation_payload={'status':'PASS','metrics':_payload,'evidence':evidence,'worked_runs':34,'final_runs':48,
+    'simple_examples':'PASS: C1/C2 direct loops reproduce batch trajectories; both stochastic loops reproduce the first Monte Carlo path; measurement feedback and weather timing agree.',
     'new_diagnostics':'PASS: C1/C2 fixed-MPC contrasts; bars and observed-range statistics; exact nowcasts; sensor-bias relationship; individual seed rows; invalid pairs retained.',
     'checks':'Independent recurrence/metrics; time-indexed paired innovations; separate error injection; forecast coverage/nowcasts; initial common information; model drift; failure retention; frozen protocol; separate richer transfer.'}
 from scripts.week8_stochastic_checks import check_extension
@@ -198,6 +214,15 @@ def static_checks():
     assert all('## Optional:' not in c.source and 'Group proposal checkpoint' not in c.source for c in student.cells)
     for key in ['w82-forecast-text','w82-model-text','w82-sensor-text','w82-combined-text']:
         assert r'\color{red}' in next(c.source for c in student.cells if c.id==key)
+    import ast
+    for key in ['w82-simple-forecast','w82-simple-scenario']:
+        source=next(c.source for c in student.cells if c.id==key)
+        tree=ast.parse(source)
+        function=next(node for node in tree.body if isinstance(node,ast.FunctionDef))
+        assert sum(isinstance(node,ast.For) for node in ast.walk(function))==1
+        assert not any(isinstance(node,(ast.If,ast.Try,ast.Assert,ast.Raise)) for node in ast.walk(function))
+        assert sum(isinstance(node,ast.Attribute) and node.attr=='value' and isinstance(node.ctx,ast.Store)
+                   for node in ast.walk(function))==5
     return student,solution
 
 def execute(notebook,kernels,destination,export=True):
